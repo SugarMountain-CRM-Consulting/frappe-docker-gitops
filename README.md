@@ -75,7 +75,7 @@ To manage multiple environments use the instance argument:
 |---|---|---|
 | `initialize.sh` | `./initialize.sh [instance]` | First-time setup: clone frappe_docker, prompt for config, write env file (with review pause), generate compose file |
 | `regenerate.sh` | `./regenerate.sh [instance]` | Regenerate the compose yaml from an existing env file (use after manually editing `<instance>.env`) |
-| `build.sh` | `./build.sh [instance] [--fast] [--memory=<limit>]` | Build the custom ERPNext image using `apps.json`. Defaults to a full `--no-cache` rebuild. Pass `--fast` to only bust the `bench init` layer and reuse cached OS/dependency layers — useful when iterating on `apps.json` without a `Containerfile` change. The build runs inside a transient systemd cgroup (default memory ceiling: `4G`) to protect other running services from OOM events during the build; override with `--memory=6G` etc. |
+| `build.sh` | `./build.sh [instance] [--fast] [--memory=<limit>]` | Build the custom ERPNext image using `apps.json`. Defaults to a full `--no-cache` rebuild. Pass `--fast` to only bust the `bench init` layer and reuse cached OS/dependency layers — useful when iterating on `apps.json` without a `Containerfile` change. The build runs with a memory ceiling via `docker buildx build --memory` (default: `4G`) to protect other running services from OOM events; override with `--memory=6G` etc. |
 | `up.sh` | `./up.sh [instance]` | Start all services (`docker compose up -d`) |
 | `down.sh` | `./down.sh [instance] [-v]` | Stop all services; `-v` also removes volumes (full teardown) |
 | `new-site.sh` | `./new-site.sh [instance]` | Create sites from `NGINX_PROXY_HOSTS`, with interactive per-site app selection |
@@ -169,7 +169,7 @@ If you are iterating quickly on `apps.json` and the `Containerfile` itself has n
 
 ## Building on a production server
 
-The `build.sh` script runs `docker build` inside a **transient systemd cgroup** (via `systemd-run --scope`). This confines the build process to its own memory budget so that if it runs out of memory, the Linux OOM killer targets only the build — never your running containers, database, or other services on the same VM.
+The `build.sh` script runs `docker buildx build --memory` to cap memory usage during the build. This limits each build step to the configured ceiling so that an OOM event during the build only kills the build process and never affects other running containers, databases, or services on the same VM.
 
 The default ceiling is `4G`. Adjust it to fit your server's available headroom:
 
@@ -177,9 +177,7 @@ The default ceiling is `4G`. Adjust it to fit your server's available headroom:
 ./build.sh ckm --memory=6G
 ```
 
-The cgroup is completely temporary — it is created when the build starts and torn down automatically when it finishes. No permanent system changes are made.
-
-If your server has no swap space, consider adding a swapfile as an additional safety net. Swap does not replace the cgroup limit but prevents a hard crash if the limit is set too tight:
+If your server has no swap space, consider adding a swapfile as an additional safety net. Swap does not replace the memory limit but prevents a hard crash if the limit is set too tight:
 
 ```bash
 fallocate -l 4G /swapfile

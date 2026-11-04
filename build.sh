@@ -15,10 +15,10 @@ CUSTOM_TAG=$(grep '^CUSTOM_TAG=' "$ENV_FILE" | cut -d= -f2-)
 # OS/dependency layers — useful when iterating on apps.json without a
 # Containerfile change.
 #
-# The build runs inside a transient systemd cgroup (via systemd-run --scope) so
-# that an OOM event during the build only kills the build process and never
-# affects other running services. Pass --memory=<limit> to override the default
-# ceiling of 4G (e.g. --memory=6G on a larger server).
+# The build runs with a memory ceiling (--memory) so that an OOM event during
+# the build only kills the build process and never affects other running
+# services. Pass --memory=<limit> to override the default ceiling of 4G
+# (e.g. --memory=6G on a larger server).
 FAST=false
 MEMORY_LIMIT="4G"
 for arg in "$@"; do
@@ -32,16 +32,14 @@ else
   CACHE_OPTS=(--no-cache)
 fi
 
-systemd-run --scope \
-  -p MemoryMax="${MEMORY_LIMIT}" \
-  -p MemorySwapMax="${MEMORY_LIMIT}" \
-  -- \
-  docker build \
-    --secret id=apps_json,src="$SCRIPT_DIR/apps.json" \
-    --tag="${CUSTOM_IMAGE}:${CUSTOM_TAG}" \
-    "${CACHE_OPTS[@]}" \
-    --file="$FRAPPE_DOCKER_DIR/images/custom/Containerfile" \
-    "$FRAPPE_DOCKER_DIR"
+docker buildx build \
+  --memory="${MEMORY_LIMIT}" \
+  --load \
+  --secret id=apps_json,src="$SCRIPT_DIR/apps.json" \
+  --tag="${CUSTOM_IMAGE}:${CUSTOM_TAG}" \
+  "${CACHE_OPTS[@]}" \
+  --file="$FRAPPE_DOCKER_DIR/images/custom/Containerfile" \
+  "$FRAPPE_DOCKER_DIR"
 
 echo ""
 echo "Image built: ${CUSTOM_IMAGE}:${CUSTOM_TAG}"
