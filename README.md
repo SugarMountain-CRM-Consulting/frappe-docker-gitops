@@ -22,6 +22,8 @@ parent/
     ├── initialize.sh
     ├── regenerate.sh
     ├── build.sh
+    ├── build-for-remote.sh
+    ├── push-to-server.sh
     ├── up.sh
     ├── down.sh
     ├── new-site.sh
@@ -76,6 +78,8 @@ To manage multiple environments use the instance argument:
 | `initialize.sh` | `./initialize.sh [instance]` | First-time setup: clone frappe_docker, prompt for config, write env file (with review pause), generate compose file |
 | `regenerate.sh` | `./regenerate.sh [instance]` | Regenerate the compose yaml from an existing env file (use after manually editing `<instance>.env`) |
 | `build.sh` | `./build.sh [instance] [--fast] [--memory=<limit>]` | Build the custom ERPNext image using `apps.json`. Defaults to a full `--no-cache` rebuild. Pass `--fast` to only bust the `bench init` layer and reuse cached OS/dependency layers — useful when iterating on `apps.json` without a `Containerfile` change. The build runs with a memory ceiling via `docker buildx build --memory` (default: `4G`) to protect other running services from OOM events; override with `--memory=6G` etc. |
+| `build-for-remote.sh` | `./build-for-remote.sh [instance] [--fast] [--memory=<limit>]` | Fetch `apps.json` and the image tag from the remote server, build locally, and stream the image back over SSH. Requires `SSH_TARGET` in `<instance>.env`. See [Building locally for a remote server](#building-locally-for-a-remote-server). |
+| `push-to-server.sh` | `./push-to-server.sh <instance> <ssh-target>` | Stream a locally built image to a remote Docker host over SSH. No temp file or registry needed — the image is piped directly into `docker load` on the server. |
 | `up.sh` | `./up.sh [instance]` | Start all services (`docker compose up -d`) |
 | `down.sh` | `./down.sh [instance] [-v]` | Stop all services; `-v` also removes volumes (full teardown) |
 | `new-site.sh` | `./new-site.sh [instance]` | Create sites from `NGINX_PROXY_HOSTS`, with interactive per-site app selection |
@@ -185,6 +189,48 @@ chmod 600 /swapfile
 mkswap /swapfile
 swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
+```
+
+## Building locally for a remote server
+
+If your production server doesn't have enough free RAM to build the image without disrupting running services, you can build on your local machine and stream the result directly to the server over SSH — no Docker registry or temp file needed.
+
+The server is treated as the **source of truth** for `apps.json` and the image tag: `build-for-remote.sh` pulls both from the server before building, so the local machine always produces exactly the image the server expects.
+
+### Setup
+
+Add two entries to your local `<instance>.env`:
+
+```
+SSH_TARGET=user@your-server.example.com
+REMOTE_GITOPS_PATH=~/frappe-docker-gitops   # optional — this is the default
+REMOTE_INSTANCE=ckm                         # optional — defaults to local instance name
+```
+
+`REMOTE_GITOPS_PATH` is the path to this repo on the server. `REMOTE_INSTANCE` only needs to be set if the instance name on the server differs from the local one.
+
+### Workflow
+
+```bash
+# On your local machine — does everything in one command:
+./build-for-remote.sh ckm
+
+# Then on the server:
+./up.sh ckm
+./migrate.sh ckm
+```
+
+`build-for-remote.sh` runs these steps:
+
+1. Fetches `apps.json` from the server and writes it locally
+2. Reads `CUSTOM_TAG` from the server's `<instance>.env` and syncs it locally if it differs
+3. Calls `build.sh` (all build logic stays there — `--fast` and `--memory` flags are forwarded)
+4. Calls `push-to-server.sh` to pipe the image over SSH into `docker load` on the server
+
+If you just want to push an already-built image without re-fetching config, use `push-to-server.sh` directly:
+
+```bash
+./push-to-server.sh ckm user@your-server.example.com
 ```
 
 ## Asset hash mismatch
