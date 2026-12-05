@@ -26,13 +26,24 @@ fi
 CUSTOM_IMAGE=$(grep '^CUSTOM_IMAGE=' "$ENV_FILE" | cut -d= -f2-)
 CUSTOM_TAG=$(grep '^CUSTOM_TAG=' "$ENV_FILE" | cut -d= -f2-)
 
-echo "Streaming ${CUSTOM_IMAGE}:${CUSTOM_TAG} → ${SSH_TARGET} ..."
-echo "(this may take a few minutes depending on image size and connection speed)"
+IMAGE_SIZE=$(docker image inspect "${CUSTOM_IMAGE}:${CUSTOM_TAG}" --format='{{.Size}}')
+echo "Streaming ${CUSTOM_IMAGE}:${CUSTOM_TAG} → ${SSH_TARGET} ($(numfmt --to=iec $IMAGE_SIZE) uncompressed) ..."
 echo ""
 
-docker save "${CUSTOM_IMAGE}:${CUSTOM_TAG}" \
-  | gzip \
-  | ssh "${SSH_TARGET}" 'gunzip | docker load'
+SSH_OPTS="-o ServerAliveInterval=30 -o ServerAliveCountMax=20"
+
+if command -v pv &>/dev/null; then
+  docker save "${CUSTOM_IMAGE}:${CUSTOM_TAG}" \
+    | pv -s "$IMAGE_SIZE" -i 1 \
+    | gzip \
+    | ssh $SSH_OPTS "${SSH_TARGET}" 'gunzip | docker load'
+else
+  echo "Tip: install pv for a progress bar (apt install pv)"
+  docker save "${CUSTOM_IMAGE}:${CUSTOM_TAG}" \
+    | gzip \
+    | dd status=progress \
+    | ssh $SSH_OPTS "${SSH_TARGET}" 'gunzip | docker load'
+fi
 
 echo ""
 echo "Done. ${CUSTOM_IMAGE}:${CUSTOM_TAG} is now available on ${SSH_TARGET}."
