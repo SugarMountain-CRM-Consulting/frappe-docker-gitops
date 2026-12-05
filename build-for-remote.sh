@@ -40,9 +40,20 @@ echo "Fetching config from ${SSH_TARGET}:${REMOTE_GITOPS_PATH} (instance: ${REMO
 ssh "$SSH_TARGET" "cat ${REMOTE_GITOPS_PATH}/apps.json" > "$SCRIPT_DIR/apps.json"
 echo "  apps.json synced"
 
-# Sync CUSTOM_TAG from the server's env file
-REMOTE_TAG=$(ssh "$SSH_TARGET" "grep '^CUSTOM_TAG=' ${REMOTE_GITOPS_PATH}/${REMOTE_INSTANCE}.env | cut -d= -f2-")
-LOCAL_TAG=$(grep '^CUSTOM_TAG=' "$ENV_FILE" | cut -d= -f2-)
+# Fetch remote env once and sync CUSTOM_IMAGE + CUSTOM_TAG from it
+REMOTE_ENV=$(ssh "$SSH_TARGET" "cat ${REMOTE_GITOPS_PATH}/${REMOTE_INSTANCE}.env")
+
+REMOTE_IMAGE=$(echo "$REMOTE_ENV" | grep '^CUSTOM_IMAGE=' | cut -d= -f2- | sed 's/[[:space:]]*#.*//' | xargs)
+LOCAL_IMAGE=$(_envval CUSTOM_IMAGE "$ENV_FILE")
+if [[ "$REMOTE_IMAGE" != "$LOCAL_IMAGE" ]]; then
+  sed -i "s|CUSTOM_IMAGE=.*|CUSTOM_IMAGE=${REMOTE_IMAGE}|" "$ENV_FILE"
+  echo "  CUSTOM_IMAGE: $LOCAL_IMAGE → $REMOTE_IMAGE"
+else
+  echo "  CUSTOM_IMAGE: $REMOTE_IMAGE (unchanged)"
+fi
+
+REMOTE_TAG=$(echo "$REMOTE_ENV" | grep '^CUSTOM_TAG=' | cut -d= -f2- | sed 's/[[:space:]]*#.*//' | xargs)
+LOCAL_TAG=$(_envval CUSTOM_TAG "$ENV_FILE")
 if [[ "$REMOTE_TAG" != "$LOCAL_TAG" ]]; then
   sed -i "s|CUSTOM_TAG=.*|CUSTOM_TAG=${REMOTE_TAG}|" "$ENV_FILE"
   echo "  CUSTOM_TAG: $LOCAL_TAG → $REMOTE_TAG"
